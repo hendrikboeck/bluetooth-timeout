@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 // -- CRATE IMPORTS
 
+use zbus::OwnedVariant;
 use zbus::names::OwnedInterfaceName;
-use zbus::zvariant::OwnedValue;
 
 // -- LOCAL IMPORTS
 
@@ -18,7 +18,7 @@ fn devices(devices: &[(&str, &str, bool)]) -> ManagedObjects {
     devices
         .iter()
         .map(|(path, property, value)| {
-            let properties = HashMap::from([((*property).to_owned(), OwnedValue::from(*value))]);
+            let properties = HashMap::from([((*property).to_owned(), OwnedVariant::from(*value))]);
             let interface = OwnedInterfaceName::try_from(DEVICE).unwrap();
             (path_of(path), HashMap::from([(interface, properties)]))
         })

@@ -12,7 +12,7 @@ use color_eyre::eyre::{Result, WrapErr};
 
 use mlua::{ExternalError, FromLua, Function, IntoLua, Lua, Table, Value};
 
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 // -- PACKAGE IMPORTS
 

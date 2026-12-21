@@ -17,8 +17,7 @@ use color_eyre::eyre::{OptionExt, Result, WrapErr, bail};
 
 use xdg::BaseDirectories;
 
-use zbus::Connection;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::{Connection, ObjectPath, OwnedObjectPath};
 
 // -- PACKAGE IMPORTS
 

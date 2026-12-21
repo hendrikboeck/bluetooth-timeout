@@ -11,8 +11,7 @@ use color_eyre::eyre::{Result, WrapErr};
 
 use tokio::time;
 
-use zbus::Connection;
-use zbus::zvariant::Value;
+use zbus::{Connection, Variant};
 
 /// How long a desktop may take to show a notification. The countdown waits for it.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -21,8 +20,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 #[zbus::proxy(
     interface = "org.freedesktop.Notifications",
     default_service = "org.freedesktop.Notifications",
-    default_path = "/org/freedesktop/Notifications",
-    gen_blocking = false
+    default_path = "/org/freedesktop/Notifications"
 )]
 trait Notifications {
     /// Shows a notification, in place of the one with the ID `replaces_id` unless that is 0.
@@ -39,7 +37,7 @@ trait Notifications {
         summary: &str,
         body: &str,
         actions: &[&str],
-        hints: HashMap<&str, Value<'_>>,
+        hints: HashMap<&str, Variant<'_>>,
         expire_timeout: i32,
     ) -> zbus::Result<u32>;
 }

@@ -9,10 +9,9 @@ use std::fmt::{Display, Formatter};
 
 use color_eyre::eyre::{OptionExt, Result, WrapErr};
 
-use zbus::Connection;
 use zbus::fdo::{ManagedObjects, ObjectManagerProxy};
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::{Connection, OwnedObjectPath};
 
 // -- PACKAGE IMPORTS
 
@@ -103,7 +102,7 @@ impl Adapter {
     /// The interface of the adapter. Values are never cached, as decisions depend on them.
     async fn proxy(&self) -> Result<AdapterProxy<'_>> {
         AdapterProxy::builder(&self.connection)
-            .path(&self.path)?
+            .path(&self.path)
             .cache_properties(CacheProperties::No)
             .build()
             .await
@@ -120,8 +119,8 @@ impl Display for Adapter {
 /// Everything that `BlueZ` knows: adapters, devices and more.
 async fn objects(connection: &Connection) -> Result<ManagedObjects> {
     ObjectManagerProxy::builder(connection)
-        .destination(SERVICE)?
-        .path("/")?
+        .destination(SERVICE)
+        .path("/")
         .build()
         .await?
         .get_managed_objects()

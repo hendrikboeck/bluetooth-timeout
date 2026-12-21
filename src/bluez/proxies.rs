@@ -10,11 +10,7 @@ pub const ADAPTER: &str = "org.bluez.Adapter1";
 pub const DEVICE: &str = "org.bluez.Device1";
 
 /// A Bluetooth adapter.
-#[zbus::proxy(
-    interface = "org.bluez.Adapter1",
-    default_service = "org.bluez",
-    gen_blocking = false
-)]
+#[zbus::proxy(interface = "org.bluez.Adapter1", default_service = "org.bluez")]
 pub trait Adapter {
     /// The MAC address.
     #[zbus(property)]

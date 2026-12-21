@@ -33,8 +33,8 @@ impl Signals {
     /// Subscribes to the signals.
     pub async fn subscribe(connection: &Connection) -> Result<Self> {
         let interfaces = ObjectManagerProxy::builder(connection)
-            .destination(SERVICE)?
-            .path("/")?
+            .destination(SERVICE)
+            .path("/")
             .build()
             .await?
             .receive_interfaces_added()
@@ -42,10 +42,10 @@ impl Signals {
         // One rule for all adapters and devices, those that come later included.
         let rule = MatchRule::builder()
             .msg_type(Type::Signal)
-            .sender(SERVICE)?
-            .interface("org.freedesktop.DBus.Properties")?
-            .member("PropertiesChanged")?
-            .build();
+            .sender(SERVICE)
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged")
+            .build()?;
         let properties = MessageStream::for_match_rule(rule, connection, None).await?;
         Ok(Self { interfaces, properties })
     }
