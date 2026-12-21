@@ -2,11 +2,14 @@
 # the checks every change must pass, installation, and the systemd service of the user.
 
 CARGO ?= cargo
+OUT   := $(or $(CARGO_TARGET_DIR),target)
 
-SERVICE := bluetooth-timeout.service
-
-# Options for contrib/scripts/install.sh, such as ARGS=--skip-config.
-ARGS ?=
+# The unit expects the binary in ~/.local/bin.
+SERVICE     := bluetooth-timeout.service
+BINARY      := $(HOME)/.local/bin/bluetooth-timeout
+CONFIG_HOME := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)
+CONFIG_DIR  := $(CONFIG_HOME)/bluetooth-timeout
+UNIT        := $(CONFIG_HOME)/systemd/user/$(SERVICE)
 
 .PHONY: build check ascii format format-check lint test install uninstall \
 	start stop restart status logs enable disable
@@ -38,12 +41,20 @@ lint:
 test:
 	$(CARGO) nextest run
 
-# Install to ~/.local/bin for the current user, and start the service.
+# Install for the current user, and start the service again. Keeps a config that is there already.
 install: build
-	bash contrib/scripts/install.sh $(ARGS)
+	install -Dm755 $(OUT)/release/bluetooth-timeout $(BINARY)
+	test -e $(CONFIG_DIR)/config.lua || install -Dm644 contrib/config/config.example.lua $(CONFIG_DIR)/config.lua
+	install -Dm644 contrib/systemd/$(SERVICE) $(UNIT)
+	systemctl --user daemon-reload
+	systemctl --user enable $(SERVICE)
+	systemctl --user restart $(SERVICE)
 
+# Keeps the config.
 uninstall:
-	bash contrib/scripts/install.sh --uninstall $(ARGS)
+	-systemctl --user disable --now $(SERVICE)
+	rm -f $(BINARY) $(UNIT)
+	systemctl --user daemon-reload
 
 start stop restart status enable disable:
 	systemctl --user $@ $(SERVICE)

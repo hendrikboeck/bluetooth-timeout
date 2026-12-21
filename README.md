@@ -50,12 +50,10 @@ The project uses a [Makefile](Makefile) to automate building and installation.
     ```
 
 2.  **Install using Make:**
-    This command builds the release binary, installs it to `~/.local/bin`, handles configuration (prompts if config exists), and enables the systemd service.
+    This command builds the release binary, installs it to `~/.local/bin`, adds the example config unless there is a config already, and enables and starts the systemd service.
 
     ```sh
-    make install                                    # interactive (prompts for config)
-    make install ARGS=--skip-config                 # skip if config exists
-    make install ARGS=--overwrite-config            # overwrite config
+    make install
     ```
 
 ## Configuration
@@ -125,9 +123,7 @@ Once installed, the service runs automatically in the background. You can manage
 | **View Logs**    | `make logs`      | `journalctl --user -u bluetooth-timeout.service -f`  |
 | **Restart**      | `make restart`   | `systemctl --user restart bluetooth-timeout.service` |
 | **Stop**         | `make stop`      | `systemctl --user stop bluetooth-timeout.service`    |
-| **Uninstall**    | `make uninstall` | _(See Makefile for cleanup steps)_                   |
-
-The install script at [`contrib/scripts/install.sh`](contrib/scripts/install.sh) can also be run directly with `--skip-config`, `--keep-config`, or `--overwrite-config`.
+| **Uninstall**    | `make uninstall` | _(Keeps the config)_                                 |
 
 ## Logging
 
