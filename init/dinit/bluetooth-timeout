@@ -1,0 +1,8 @@
+# Switches off idle Bluetooth adapters (dinit).
+type                = process
+command             = @BIN_DIR@/bluetooth-timeout
+logfile             = @LOG_DIR@/bluetooth-timeout.log
+restart             = on-failure
+restart-delay       = 5
+# Without a limit: there may be no adapter for a long time.
+restart-limit-count = 0

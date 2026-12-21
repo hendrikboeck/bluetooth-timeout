@@ -56,6 +56,19 @@ The project uses a [Makefile](Makefile) to automate building and installation.
     make install
     ```
 
+### Other init systems
+
+The daemon is a service of the user, not of the system: it needs your session for notifications. These goals install the binary, the config and the service, and print how to start it:
+
+| Init system | Command                                       | Needs                                              |
+| :---------- | :-------------------------------------------- | :------------------------------------------------- |
+| **OpenRC**  | `make install-openrc`                         | OpenRC 0.62 or later, with user services           |
+| **dinit**   | `make install-dinit`                          | a `dinit` that runs as your user                   |
+| **runit**   | `make install-runit RUNIT_DIR=~/.config/service` | a `runsvdir` that runs as your user, e.g. by Turnstile |
+| **s6**      | `make install-s6 S6_DIR=<scan directory>`     | an `s6-svscan` that runs as your user              |
+
+The supervisor must know the session bus (`DBUS_SESSION_BUS_ADDRESS` or `XDG_RUNTIME_DIR`), or there are no notifications. The adapter is switched off either way.
+
 ## Configuration
 
 Configuration is written in **Lua** at `~/.config/bluetooth-timeout/config.lua`. LSP type annotations are provided alongside (`types.lua`, `.luarc.json`). Copy the [example config](contrib/config/config.example.lua) to get started.
@@ -108,13 +121,13 @@ An optional filter table can be passed to narrow results:
 | `powered`          | boolean | Filter by powered state         |
 | `discoverable`     | boolean | Filter by discoverable state    |
 
-At startup (and after system wake) the adapter may not be enumerated by BlueZ yet. If no adapter is discovered, the daemon exits with an error and the systemd service restarts it (`Restart=on-failure`) until an adapter appears, rather than starting with an empty adapter list and missing Bluetooth state changes.
+At startup (and after system wake) the adapter may not be enumerated by BlueZ yet. If no adapter is discovered, the daemon exits with an error and the service manager restarts it until an adapter appears, rather than starting with an empty adapter list and missing Bluetooth state changes.
 
 See [`contrib/config/config.example.lua`](contrib/config/config.example.lua) for the full example and [`src/config/mod.rs`](src/config/mod.rs) for implementation details.
 
 ## Usage
 
-Once installed, the service runs automatically in the background. You can manage it using `make` commands or standard `systemctl` commands.
+Once installed, the service runs automatically in the background. You can manage it using `make` commands or standard `systemctl` commands. The `make` commands other than install and uninstall are for systemd.
 
 | Action           | Make Command     | Systemd Command                                      |
 | :--------------- | :--------------- | :--------------------------------------------------- |
@@ -127,7 +140,7 @@ Once installed, the service runs automatically in the background. You can manage
 
 ## Logging
 
-Logs are written to standard error, which `systemd` keeps in the journal. View them with `make logs`.
+Logs are written to standard error, which `systemd` keeps in the journal. View them with `make logs`. OpenRC sends them to syslog; with dinit, runit and s6 they are in `~/.local/state/bluetooth-timeout/`.
 
 The level is set with the environment variable `RUST_LOG`, which is `info` in the systemd service. Release builds contain no messages below `info`.
 
