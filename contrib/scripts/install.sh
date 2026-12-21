@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — install bluetooth-timeout binary, config, and systemd service
+# install.sh - install bluetooth-timeout binary, config, and systemd service
 set -euo pipefail
 
 # ------------------------------------------------------------------------------
@@ -22,7 +22,7 @@ readonly BLUE=$'\033[34m'
 readonly RESET=$'\033[0m'
 
 # ------------------------------------------------------------------------------
-# Output helpers — cargo style: right-aligned verb column (12 chars)
+# Output helpers - cargo style: right-aligned verb column (12 chars)
 # ------------------------------------------------------------------------------
 readonly VW=12
 
@@ -32,7 +32,7 @@ note()  { printf "%${VW}s ${DIM}%s${RESET}\n" "" "$1"; }
 ask()   { printf "${BLUE}${BOLD}%${VW}s${RESET} %s " "$1" "${2:-}"; }
 finish(){ printf "${GREEN}${BOLD}%${VW}s${RESET} %s\n" "Finished" "$1"; }
 
-# Run a command and print its output in dim with tree-drawing prefixes.
+# Run a command and print its output in dim with tree-like prefixes.
 run() {
     local sh="${SHELL##*/}"; sh="${sh^^}"
     printf "             ${DIM}\033[3m[${sh}]\033[23m %s${RESET}\n" "$*"
@@ -43,9 +43,9 @@ run() {
     rc=$?
     set -e
     while IFS= read -r line || [ -n "$line" ]; do
-        printf "             ${DIM}│${RESET} %s\n" "$line"
+        printf "             ${DIM}|${RESET} %s\n" "$line"
     done <"$tmp"
-    printf "             ${DIM}└ \033[3m(exit: %d)${RESET}\n" "$rc"
+    printf "             ${DIM}\`- \033[3m(exit: %d)${RESET}\n" "$rc"
     rm -f "$tmp"
     return "$rc"
 }

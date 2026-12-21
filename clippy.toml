@@ -1,0 +1,8 @@
+too-many-lines-threshold = 60
+doc-valid-idents = ["BlueZ", "D-Bus", ".."]
+
+# The no-panic lints in Cargo.toml apply to shipped code only.
+allow-unwrap-in-tests           = true
+allow-expect-in-tests           = true
+allow-panic-in-tests            = true
+allow-indexing-slicing-in-tests = true

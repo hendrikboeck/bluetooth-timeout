@@ -1,0 +1,4 @@
+[profile.default]
+# A test that never ends must not block the suite.
+slow-timeout = { period = "30s", terminate-after = 4 }
+fail-fast = false

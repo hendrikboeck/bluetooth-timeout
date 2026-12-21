@@ -1,8 +1,5 @@
--- ╔══════════════════════════════════════════════════════════════════╗
--- ║                     LSP TYPE ANNOTATIONS                        ║
--- ║  These provide editor autocompletion & type checking.           ║
--- ║  They are Lua comments — editing them has no runtime effect.    ║
--- ╚══════════════════════════════════════════════════════════════════╝
+-- LSP type annotations: they give editors completion and type checking.
+-- They are Lua comments, so editing them has no effect at runtime.
 
 --- A Bluetooth adapter discovered on the system.
 ---
