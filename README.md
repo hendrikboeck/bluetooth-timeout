@@ -110,7 +110,7 @@ An optional filter table can be passed to narrow results:
 
 At startup (and after system wake) the adapter may not be enumerated by BlueZ yet. If no adapter is discovered, the daemon exits with an error and the systemd service restarts it (`Restart=on-failure`) until an adapter appears, rather than starting with an empty adapter list and missing Bluetooth state changes.
 
-See [`contrib/config/config.example.lua`](contrib/config/config.example.lua) for the full example and [`src/configuration.rs`](src/configuration.rs) for implementation details.
+See [`contrib/config/config.example.lua`](contrib/config/config.example.lua) for the full example and [`src/config/mod.rs`](src/config/mod.rs) for implementation details.
 
 ## Usage
 

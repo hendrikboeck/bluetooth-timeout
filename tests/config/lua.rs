@@ -5,16 +5,16 @@
 use super::*;
 
 /// Two adapters that differ in everything.
-fn adapters() -> Vec<LuaAdapter> {
+fn adapters() -> Vec<AdapterInfo> {
     vec![
-        LuaAdapter {
+        AdapterInfo {
             path: OwnedObjectPath::try_from("/org/bluez/hci0").unwrap(),
             address: "00:1A:7D:DA:71:13".to_owned(),
             name: "Laptop".to_owned(),
             powered: true,
             discoverable: false,
         },
-        LuaAdapter {
+        AdapterInfo {
             path: OwnedObjectPath::try_from("/org/bluez/hci1").unwrap(),
             address: "5C:F3:70:00:00:01".to_owned(),
             name: "USB Dongle 2".to_owned(),
@@ -27,21 +27,21 @@ fn adapters() -> Vec<LuaAdapter> {
 /// The paths that a config with these `adapters` manages.
 fn paths(expression: &str) -> Vec<String> {
     let source = format!("return {{ timeout = '5m', adapters = {expression} }}");
-    let conf = load_config(&source, adapters()).unwrap();
-    conf.adapter_paths.iter().map(ToString::to_string).collect()
+    let config = evaluate(&source, adapters()).unwrap();
+    config.adapters.iter().map(ToString::to_string).collect()
 }
 
 /// The error of a config, with its causes.
 fn error(source: &str) -> String {
-    format!("{:#}", load_config(source, adapters()).unwrap_err())
+    format!("{:#}", evaluate(source, adapters()).unwrap_err())
 }
 
 #[test]
 fn the_example_is_valid() {
-    let conf = load_config(include_str!("../contrib/config/config.example.lua"), adapters()).unwrap();
-    assert_eq!(conf.timeout, Duration::from_mins(5));
-    assert_eq!(conf.notifications, NotificationConf::default());
-    assert_eq!(conf.adapter_paths.len(), 2);
+    let config = evaluate(include_str!("../../contrib/config/config.example.lua"), adapters()).unwrap();
+    assert_eq!(config.policy.timeout, Duration::from_mins(5));
+    assert_eq!(config.policy.notifications, Notifications::default());
+    assert_eq!(config.adapters.len(), 2);
 }
 
 #[test]
@@ -75,10 +75,10 @@ fn adapters_can_be_named_by_path() {
 
 #[test]
 fn what_is_missing_has_a_default() {
-    let conf = load_config("return { timeout = '1m 30s' }", adapters()).unwrap();
-    assert_eq!(conf.timeout, Duration::from_secs(90));
-    assert_eq!(conf.notifications, NotificationConf::default());
-    assert_eq!(conf.adapter_paths, [configuration::default_adapter_path()]);
+    let config = evaluate("return { timeout = '1m 30s' }", adapters()).unwrap();
+    assert_eq!(config.policy.timeout, Duration::from_secs(90));
+    assert_eq!(config.policy.notifications, Notifications::default());
+    assert_eq!(config.adapters, Config::default().adapters);
 }
 
 #[test]
@@ -87,8 +87,17 @@ fn mistakes_are_errors() {
     assert!(error("\nreturn oops()").contains("config.lua:2:"));
     assert!(error("return {}").contains("Invalid `timeout`"));
     assert!(error("return { timeout = 'soon' }").contains("Invalid `timeout`"));
-    assert!(error("return { timeout = '5m', adapters = { {} } }").contains("no `path`"));
+    assert!(error("return { timeout = '5m', adapters = { {} } }").contains("Invalid `adapters`"));
     assert!(error("return { timeout = '5m', adapters = { { path = 'hci0' } } }").contains("hci0"));
     assert!(error("return { timeout = '5m', notifications = { at = { 'soon' } } }").contains("soon"));
     assert!(error("return { timeout = '5m', adapters = find_adapters { name = {} } }").contains("The script failed"));
+}
+
+#[test]
+fn notifications_can_be_disabled() {
+    let config = evaluate(
+        "return { timeout = '5m', notifications = { enabled = false, at = { '1m' } } }",
+        adapters(),
+    );
+    assert_eq!(config.unwrap().policy.notifications, Notifications::Disabled);
 }
