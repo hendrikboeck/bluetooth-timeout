@@ -35,12 +35,12 @@ It manages all Bluetooth adapters by default (filters can be applied in config).
 
 - **Linux** with **BlueZ** (standard Bluetooth stack).
 - **Rust** (latest stable) and Cargo.
-- **Just** (command runner) - Recommended for building and installing.
+- **Make** - for building and installing.
 - A notification daemon (e.g., `dunst`, `mako`, `swaync` or GNOME/KDE built-in) to see the warnings.
 
 ## Installation
 
-The project uses a [Justfile](Justfile) to automate building and installation.
+The project uses a [Makefile](Makefile) to automate building and installation.
 
 1.  **Clone the repository:**
 
@@ -49,13 +49,13 @@ The project uses a [Justfile](Justfile) to automate building and installation.
     cd bluetooth-timeout
     ```
 
-2.  **Install using Just:**
+2.  **Install using Make:**
     This command builds the release binary, installs it to `~/.local/bin`, handles configuration (prompts if config exists), and enables the systemd service.
 
     ```sh
-    just install                                    # interactive (prompts for config)
-    just install --skip-config                      # skip if config exists
-    just install --overwrite-config                 # overwrite config
+    make install                                    # interactive (prompts for config)
+    make install ARGS=--skip-config                 # skip if config exists
+    make install ARGS=--overwrite-config            # overwrite config
     ```
 
 ## Configuration
@@ -110,31 +110,30 @@ An optional filter table can be passed to narrow results:
 | `powered`          | boolean | Filter by powered state         |
 | `discoverable`     | boolean | Filter by discoverable state    |
 
-At startup (and after system wake) the adapter may not be enumerated by BlueZ yet. If no adapter is discovered, the daemon exits and the systemd service restarts it (`Restart=on-failure`) until an adapter appears, rather than starting with an empty adapter list and missing Bluetooth state changes.
+At startup (and after system wake) the adapter may not be enumerated by BlueZ yet. If no adapter is discovered, the daemon exits with an error and the systemd service restarts it (`Restart=on-failure`) until an adapter appears, rather than starting with an empty adapter list and missing Bluetooth state changes.
 
 See [`contrib/config/config.example.lua`](contrib/config/config.example.lua) for the full example and [`src/configuration.rs`](src/configuration.rs) for implementation details.
 
 ## Usage
 
-Once installed, the service runs automatically in the background. You can manage it using `just` commands or standard `systemctl` commands.
+Once installed, the service runs automatically in the background. You can manage it using `make` commands or standard `systemctl` commands.
 
-| Action           | Just Command     | Systemd Command                                      |
+| Action           | Make Command     | Systemd Command                                      |
 | :--------------- | :--------------- | :--------------------------------------------------- |
-| **Install**      | `just install`   | _(See Installation steps above)_                     |
-| **Check Status** | `just status`    | `systemctl --user status bluetooth-timeout.service`  |
-| **View Logs**    | `just logs`      | `journalctl --user -u bluetooth-timeout.service -f`  |
-| **Restart**      | `just restart`   | `systemctl --user restart bluetooth-timeout.service` |
-| **Stop**         | `just stop`      | `systemctl --user stop bluetooth-timeout.service`    |
-| **Uninstall**    | `just uninstall` | _(See Justfile for cleanup steps)_                   |
+| **Install**      | `make install`   | _(See Installation steps above)_                     |
+| **Check Status** | `make status`    | `systemctl --user status bluetooth-timeout.service`  |
+| **View Logs**    | `make logs`      | `journalctl --user -u bluetooth-timeout.service -f`  |
+| **Restart**      | `make restart`   | `systemctl --user restart bluetooth-timeout.service` |
+| **Stop**         | `make stop`      | `systemctl --user stop bluetooth-timeout.service`    |
+| **Uninstall**    | `make uninstall` | _(See Makefile for cleanup steps)_                   |
 
 The install script at [`contrib/scripts/install.sh`](contrib/scripts/install.sh) can also be run directly with `--skip-config`, `--keep-config`, or `--overwrite-config`.
 
 ## Logging
 
-- **Stdout**: Logs are printed to stdout, which `systemd` captures. View them with `just logs`.
-- **File**:
-  - **Release mode**: Logs are written to `~/.local/share/bluetooth-timeout/bluetooth-timeout.log`.
-  - **Debug mode**: Logs are written to `.local/share/bluetooth-timeout.log` (relative to working directory).
+Logs are written to standard error, which `systemd` keeps in the journal. View them with `make logs`.
+
+The level is set with the environment variable `RUST_LOG`, which is `info` in the systemd service. Release builds contain no messages below `info`.
 
 ## Development
 
@@ -144,19 +143,13 @@ To run the project locally in debug mode:
 cargo run
 ```
 
-In debug mode, configuration is read from `.local/config/config.lua` and logs are written to `.local/share/bluetooth-timeout.log`.
-
-Verbosity flags are available in debug builds only:
-
-| Flag       | Effect                      |
-| :--------- | :-------------------------- |
-| _(none)_   | Default log level (`INFO`)  |
-| `-v`       | `DEBUG` log level           |
-| `-vv`      | `TRACE` log level           |
+In debug mode, configuration is read from `.local/config/config.lua`. For more messages, set the log level:
 
 ```sh
-cargo run -- -vv
+RUST_LOG=bluetooth_timeout=debug cargo run
 ```
+
+Every change must pass `make check`, which needs a nightly toolchain with `rustfmt`, and [`cargo-nextest`](https://nexte.st). `make format` formats the code.
 
 ### tokio-console
 
