@@ -6,9 +6,22 @@ After=bluetooth.service
 [Service]
 ExecStart=@BIN_DIR@/bluetooth-timeout
 WorkingDirectory=%h
+Environment=RUST_LOG=info
+
+# There may be no adapter for a long time: try again after 5 seconds at first, then less and less
+# often, up to once a minute. Older versions than 254 always wait for 5 seconds.
 Restart=on-failure
 RestartSec=5
-Environment=RUST_LOG=info
+RestartSteps=5
+RestartMaxDelaySec=60
+
+# All it needs is D-Bus, over Unix sockets.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=default.target

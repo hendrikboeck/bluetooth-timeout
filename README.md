@@ -25,9 +25,9 @@
 
 `bluetooth-timeout` is a lightweight Rust daemon for Linux that automatically turns off your Bluetooth adapter after a configurable period of inactivity (i.e., when the adapter is powered on but no devices are connected).
 
-It integrates with the system D-Bus to monitor Bluetooth state (adapter on/off, device connect/disconnect) and uses that signal stream to reset or cancel the shutdown timer immediately. Before disabling the adapter, it sends desktop notifications (5m, 1m, 30s, etc.).
+It integrates with the system D-Bus to monitor Bluetooth state (adapter on/off, device connect/disconnect) and uses that signal stream to reset or cancel the shutdown timer immediately. Before disabling the adapter, it sends desktop notifications (5m, 1m, 30s, etc.). The timer pauses while the computer sleeps.
 
-Internally, the service is built on `tokio`'s async runtime: when there are no relevant Bluetooth D-Bus events coming in, the async tasks simply park. Under the hood this means the threads are suspended by the OS event loop (`epoll`) until a matching D-Bus signal arrives, so the daemon is effectively idle, basically near-zero CPU/power usage, with only a small, steady RAM footprint (~10M).
+Internally, the service is built on `tokio`'s async runtime: when there are no relevant Bluetooth D-Bus events coming in, the async tasks simply park. Under the hood this means the threads are suspended by the OS event loop (`epoll`) until a matching D-Bus signal arrives, so the daemon is effectively idle, basically near-zero CPU/power usage, with only a small, steady RAM footprint (~4M).
 
 It manages all Bluetooth adapters by default (filters can be applied in config). Designed as a user-level `systemd` service, configured via a Lua script.
 
@@ -121,7 +121,9 @@ An optional filter table can be passed to narrow results:
 | `powered`          | boolean | Filter by powered state         |
 | `discoverable`     | boolean | Filter by discoverable state    |
 
-At startup (and after system wake) the adapter may not be enumerated by BlueZ yet. If no adapter is discovered, the daemon exits with an error and the service manager restarts it until an adapter appears, rather than starting with an empty adapter list and missing Bluetooth state changes.
+At startup (and after system wake) the adapter may not be enumerated by BlueZ yet. If no adapter is discovered, the daemon exits with an error and the service manager restarts it until an adapter appears, rather than starting with an empty adapter list and missing Bluetooth state changes. With systemd 254 or later, the time between restarts grows from 5 seconds to a minute.
+
+An adapter that is plugged in while the daemon manages others is only found after a restart (`make restart`).
 
 See [`contrib/config/config.example.lua`](contrib/config/config.example.lua) for the full example and [`src/config/mod.rs`](src/config/mod.rs) for implementation details.
 
@@ -142,7 +144,7 @@ Once installed, the service runs automatically in the background. You can manage
 
 Logs are written to standard error, which `systemd` keeps in the journal. View them with `make logs`. OpenRC sends them to syslog; with dinit, runit and s6 they are in `~/.local/state/bluetooth-timeout/`.
 
-The level is set with the environment variable `RUST_LOG`, which is `info` in the systemd service. Release builds contain no messages below `info`.
+The level is set with the environment variable `RUST_LOG`, which is `info` in the systemd service. Several parts can have levels of their own, as in `RUST_LOG=warn,bluetooth_timeout=info`. Release builds contain no messages below `info`.
 
 ## Development
 
