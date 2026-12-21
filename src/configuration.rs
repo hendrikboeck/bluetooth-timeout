@@ -1,47 +1,46 @@
-// -- std imports
-use std::{fs, time::Duration};
+//! The settings of the daemon and their defaults.
 
-// -- crate imports (conditional)
-#[cfg(not(debug_assertions))]
-use anyhow::Context;
+// -- STL IMPORTS
 
-// -- crate imports
-use anyhow::Result;
-use tap::TapFallible;
-use tracing::{info, warn};
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
 
-// -- module imports
+// -- CRATE IMPORTS
+
+use color_eyre::eyre::{OptionExt, Result, WrapErr};
+
+use xdg::BaseDirectories;
+
+use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+
+// -- PACKAGE IMPORTS
+
 use crate::lua_config;
+use crate::lua_config::LuaAdapter;
 
-/// Returns the path to the configuration file.
+/// The path of the configuration file.
 ///
-/// In debug builds this is `.local/config/config.lua`. In release builds this uses the XDG base
-/// directory and resolves to a path like `~/.config/bluetooth-timeout/config.lua`.
-///
-/// # Errors
-/// - [`anyhow::Error`] if the config file path cannot be determined (release builds only).
-#[allow(clippy::unnecessary_wraps)]
-pub fn conf_filepath() -> Result<String> {
-    #[cfg(debug_assertions)]
-    {
-        Ok(".local/config/config.lua".into())
+/// In debug builds this is `.local/config/config.lua`, in release builds a path like
+/// `~/.config/bluetooth-timeout/config.lua`.
+fn conf_filepath() -> Result<PathBuf> {
+    if cfg!(debug_assertions) {
+        return Ok(PathBuf::from(".local/config/config.lua"));
     }
+    BaseDirectories::with_prefix(env!("CARGO_PKG_NAME"))
+        .get_config_file("config.lua")
+        .ok_or_eyre("Failed to find the configuration directory")
+}
 
-    #[cfg(not(debug_assertions))]
-    {
-        const APP_ID: &str = env!("CARGO_PKG_NAME");
-
-        xdg::BaseDirectories::with_prefix(APP_ID)
-            .get_config_file("config.lua")
-            .map(|path| path.to_string_lossy().to_string())
-            .context("Could not determine config file path")
-    }
+/// The adapter to manage if the configuration names none.
+pub fn default_adapter_path() -> OwnedObjectPath {
+    ObjectPath::from_static_str_unchecked("/org/bluez/hci0").into()
 }
 
 /// Application configuration.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Conf {
-    /// Number of seconds before a timeout is triggered.
+    /// How long an adapter may be idle before it is switched off.
     ///
     /// Default: `5m`.
     pub timeout: Duration,
@@ -52,7 +51,7 @@ pub struct Conf {
     /// D-Bus object paths of the Bluetooth adapters to manage.
     ///
     /// Default: `["/org/bluez/hci0"]`.
-    pub adapter_paths: Vec<String>,
+    pub adapter_paths: Vec<OwnedObjectPath>,
 }
 
 /// Notification configuration.
@@ -69,7 +68,6 @@ pub struct NotificationConf {
     pub at: Vec<Duration>,
 }
 
-/// Default notification configuration: enabled with standard warning intervals.
 impl Default for NotificationConf {
     fn default() -> Self {
         Self {
@@ -84,50 +82,37 @@ impl Default for NotificationConf {
     }
 }
 
-/// Default configuration: 5m timeout, hci0 adapter, notifications enabled.
 impl Default for Conf {
     fn default() -> Self {
         Self {
             timeout: Duration::from_mins(5),
             notifications: NotificationConf::default(),
-            adapter_paths: vec!["/org/bluez/hci0".to_string()],
+            adapter_paths: vec![default_adapter_path()],
         }
     }
 }
 
-/// Configuration loading and lifecycle.
 impl Conf {
-    /// Loads the configuration from the Lua config file.
+    /// Loads the configuration from the Lua config file, or falls back to [`Conf::default`] with
+    /// a warning.
     ///
-    /// If the path cannot be determined or the file cannot be read or parsed, falls back to
-    /// [`Conf::default`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when no Bluetooth adapters can be discovered, so the caller can exit and
-    /// let the systemd service restart the daemon (`Restart=on-failure`).
+    /// It is an error if there is no Bluetooth adapter: right after boot or wake, `BlueZ` may not
+    /// have found it yet.
     pub async fn load() -> Result<Self> {
-        let filepath = conf_filepath()
-            .tap_err(|e| {
-                warn!("Could not determine config file path: {e}. Falling back to defaults.");
-            })
-            .unwrap_or_default();
-
-        let contents = fs::read_to_string(&filepath)
-            .tap_err(|e| {
-                warn!("Could not read config file '{filepath}': {e}. Falling back to defaults.");
-            })
-            .unwrap_or_default();
-
         let adapters = lua_config::discover_adapters().await?;
+        Ok(Self::read(adapters).unwrap_or_else(|error| {
+            tracing::warn!("Using the default configuration: {error:#}");
+            Self::default()
+        }))
+    }
 
-        let conf = lua_config::load_config(&contents, adapters)
-            .tap_ok(|_| info!("Successfully loaded configuration from '{filepath}'."))
-            .tap_err(|e| {
-                warn!("Could not load config file '{filepath}': {e}. Falling back to defaults.");
-            })
-            .unwrap_or_default();
-
+    /// Reads and evaluates the config file.
+    fn read(adapters: Vec<LuaAdapter>) -> Result<Self> {
+        let path = conf_filepath()?;
+        let source = fs::read_to_string(&path).wrap_err_with(|| format!("Failed to read {}", path.display()))?;
+        let conf = lua_config::load_config(&source, adapters)
+            .wrap_err_with(|| format!("Failed to evaluate {}", path.display()))?;
+        tracing::info!("Loaded the configuration from {}.", path.display());
         Ok(conf)
     }
 }

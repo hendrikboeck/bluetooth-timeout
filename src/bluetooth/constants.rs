@@ -1,3 +1,5 @@
+//! Names of `BlueZ` on D-Bus.
+
 /// D-Bus well-known name for the `BlueZ` Bluetooth service.
 pub const BLUEZ_SERVICE: &str = "org.bluez";
 

@@ -3,81 +3,77 @@
 //! Monitors Bluetooth adapter state via D-Bus, sends desktop notifications at configurable
 //! intervals before the timeout expires, and powers off the adapter when the timer elapses.
 
-// -- module definitions
-/// Bluetooth D-Bus integration (observer, service, device types).
+// -- MODULES
+
 mod bluetooth;
-/// Application configuration (Conf struct, loading, defaults).
 mod configuration;
-/// Tracing and logging initialisation.
 mod log;
-/// Lua-based config parsing.
 mod lua_config;
-/// Desktop notification sending via D-Bus.
 mod notification;
-/// Inactivity timeout task with warning notifications.
 mod timeout;
 
-// -- std imports
-use core::panic;
-use std::backtrace::Backtrace;
+// -- STL IMPORTS
 
-// -- crate imports
-use tracing::{debug, error};
+use std::convert::Infallible;
 
-// -- module imports
-use bluetooth::{observer::BluetoothEventObserver, service::BluetoothService};
-use configuration::Conf;
+// -- CRATE IMPORTS
 
-/// Entry point: parses CLI args, loads configuration, and runs the daemon
-/// on a single-threaded tokio runtime.
+use color_eyre::eyre::{OptionExt, Result, WrapErr, bail};
+
+use tokio::signal;
+use tokio::sync::broadcast;
+use tokio::task::JoinSet;
+
+// -- PACKAGE IMPORTS
+
+use crate::bluetooth::observer::BluetoothObserver;
+use crate::bluetooth::service::BluetoothService;
+use crate::configuration::Conf;
+
+/// How many events a service may fall behind before it misses some.
+const EVENT_CAPACITY: usize = 16;
+
+/// Runs the daemon until Ctrl+C, or until something fails that it cannot recover from. Systemd
+/// starts it again after an error (`Restart=on-failure`).
 #[tokio::main(flavor = "current_thread")]
-async fn main() {
-    // Panics in spawned tasks are otherwise swallowed by Tokio. Install a hook that prints a
-    // stack trace and exits non-zero so systemd (`Restart=on-failure`) restarts the daemon.
-    std::panic::set_hook(Box::new(|info| {
-        eprintln!("{info}\nStack trace:\n{}", Backtrace::force_capture());
-        std::process::exit(1);
-    }));
+async fn main() -> Result<()> {
+    log::install()?;
+    let conf = Conf::load().await.wrap_err("Failed to load the configuration")?;
+    tracing::debug!("Configuration:\n{conf:#?}");
 
-    log::init_tracing().expect("Could not initialize tracing");
-    debug!("Tracing initialized");
+    let mut tasks = start(conf).await?;
+    let ended = tokio::select! {
+        interrupted = signal::ctrl_c() => return interrupted.wrap_err("Failed to listen for Ctrl+C"),
+        ended = tasks.join_next() => ended,
+    };
+    let never = ended
+        .ok_or_eyre("Nothing is running")?
+        .wrap_err("A task was aborted")??;
+    match never {}
+}
 
-    let conf = Conf::load().await.unwrap_or_else(|e| {
-        panic!("Failed to load configuration: {e}");
-    });
-    debug!("Configuration:\n{:#?}", conf);
-
-    let observer = BluetoothEventObserver::new().await.unwrap_or_else(|e| {
-        panic!("Could not create Bluetooth observer: {e}");
-    });
-    observer.listen();
-
-    for adapter_path in &conf.adapter_paths {
-        let rx = observer.subscribe();
-
-        let mut bt_service = match BluetoothService::new(
-            adapter_path.clone(),
-            conf.timeout,
-            conf.notifications.clone(),
-        )
+/// Starts one service for each adapter, and the observer that tells them about changes. None of
+/// these tasks ends without an error.
+async fn start(conf: Conf) -> Result<JoinSet<Result<Infallible>>> {
+    // Listens before the services read their first state, so that no change in between is lost.
+    let observer = BluetoothObserver::try_new()
         .await
-        {
-            Ok(s) => s,
-            Err(e) => {
-                error!("Could not create Bluetooth service for {adapter_path}: {e}");
-                continue;
-            }
-        };
+        .wrap_err("Failed to observe Bluetooth")?;
+    let (events, _) = broadcast::channel(EVENT_CAPACITY);
 
-        let adapter_path = adapter_path.clone();
-        tokio::spawn(async move {
-            if let Err(e) = bt_service.start(rx).await {
-                error!("Bluetooth service for {adapter_path} failed: {e}");
+    let mut tasks = JoinSet::new();
+    for path in conf.adapter_paths {
+        let receiver = events.subscribe();
+        match BluetoothService::try_new(path.clone(), conf.timeout, conf.notifications.clone()).await {
+            Ok(service) => {
+                tasks.spawn(service.run(receiver));
             }
-        });
+            Err(error) => tracing::error!("Failed to start the service for {path}: {error:#}"),
+        }
     }
-
-    tokio::signal::ctrl_c()
-        .await
-        .expect("Failed to listen for Ctrl+C");
+    if tasks.is_empty() {
+        bail!("There is no Bluetooth adapter to manage");
+    }
+    tasks.spawn(observer.run(events));
+    Ok(tasks)
 }

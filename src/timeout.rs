@@ -1,18 +1,24 @@
-// -- std imports
+//! The timer that switches an idle adapter off.
+
+// -- STL IMPORTS
+
+use std::mem;
 use std::time::Duration;
 
-// -- crate imports
-use tokio::task::JoinHandle;
-use tracing::{error, info, warn};
+// -- CRATE IMPORTS
 
-// -- module imports
-use crate::{
-    bluetooth::service_proxy::BluetoothServiceProxy, configuration::NotificationConf, notification,
-};
+use tokio::task::JoinHandle;
+use tokio::time;
+
+// -- PACKAGE IMPORTS
+
+use crate::bluetooth::service_proxy::BluetoothServiceProxy;
+use crate::configuration::NotificationConf;
+use crate::notification;
 
 /// A task that monitors inactivity and turns off the Bluetooth adapter after a specified duration.
 ///
-/// It sends warning notifications at specific intervals (5m, 1m, 30s, 10s) before the timeout occurs.
+/// It sends warning notifications at the configured times before the timeout occurs.
 #[derive(Debug, Clone)]
 pub struct TimeoutTask {
     /// The total duration to wait before turning off the adapter.
@@ -25,15 +31,8 @@ pub struct TimeoutTask {
     last_notification_id: u32,
 }
 
-/// Construction, notification scheduling, and spawning.
 impl TimeoutTask {
     /// Creates a new `TimeoutTask`.
-    ///
-    /// # Arguments
-    ///
-    /// * `timeout` - The total duration to wait before turning off the adapter.
-    /// * `service_proxy` - The proxy to communicate with the Bluetooth service.
-    /// * `notification_conf` - The notification configuration for this timeout cycle.
     pub const fn new(
         timeout: Duration,
         service_proxy: BluetoothServiceProxy,
@@ -49,25 +48,25 @@ impl TimeoutTask {
 
     /// Runs the timeout logic.
     ///
-    /// This method sleeps for calculated intervals to send notifications at
-    /// 5 minutes, 60 seconds, 30 seconds, and 10 seconds remaining.
+    /// This method sleeps for calculated intervals to send the notifications of
+    /// the configuration.
     /// Finally, it turns off the adapter and sends a final notification.
     async fn run(mut self) {
-        info!(
+        tracing::info!(
             "Starting timeout task: will turn off adapter after {} of inactivity.",
             humantime::format_duration(self.timeout)
         );
 
         if self.notification_conf.enabled {
-            for time in std::mem::take(&mut self.notification_conf.at) {
-                self.notification_at(time).await;
+            for remaining in mem::take(&mut self.notification_conf.at) {
+                self.notification_at(remaining).await;
             }
         }
 
-        tokio::time::sleep(self.timeout).await;
-        match self.service_proxy.turn_off_adapter().await {
-            Ok(()) => info!("Adapter turned off."),
-            Err(e) => warn!("Failed to turn off adapter: {e}"),
+        time::sleep(self.timeout).await;
+        match self.service_proxy.turn_off().await {
+            Ok(()) => tracing::info!("Adapter turned off."),
+            Err(error) => tracing::warn!("Failed to turn off the adapter: {error:#}"),
         }
 
         if self.notification_conf.enabled {
@@ -78,45 +77,45 @@ impl TimeoutTask {
                 "bluetooth-disabled-symbolic",
             )
             .await
-            .inspect_err(|e| error!("Failed to show notification: {e}"));
+            .inspect_err(|error| tracing::error!("Failed to show a notification: {error:#}"));
         }
-        info!("Timeout task completed.");
+        tracing::info!("Timeout task completed.");
     }
 
-    /// Waits until the remaining time matches the specified `time`, then sends a warning
+    /// Waits until the remaining time matches the `remaining` time, then sends a warning
     /// notification.
     ///
-    /// If the current timeout duration is already less than or equal to `time`, this method returns
+    /// If the current timeout duration is already less than or equal to `remaining`, this method returns
     /// immediately without sleeping or sending a notification.
-    async fn notification_at(&mut self, time: Duration) {
-        if self.timeout < time {
+    async fn notification_at(&mut self, remaining: Duration) {
+        if self.timeout < remaining {
             return;
         }
 
-        if self.timeout != time {
-            tokio::time::sleep(self.timeout.saturating_sub(time)).await;
-            self.timeout = time;
+        if self.timeout != remaining {
+            time::sleep(self.timeout.saturating_sub(remaining)).await;
+            self.timeout = remaining;
         }
 
-        self.send_notification(&time).await;
+        self.send_notification(remaining).await;
     }
 
     /// Sends a warning notification about the impending adapter shutdown.
     ///
     /// Replaces the previous warning notification via `last_notification_id`.
-    async fn send_notification(&mut self, duration: &Duration) {
+    async fn send_notification(&mut self, remaining: Duration) {
         let replaces_id = self.last_notification_id;
         self.last_notification_id = notification::notify(
             replaces_id,
             "Bluetooth Timeout Warning",
             &format!(
                 "Bluetooth adapter will turn off in {} due to inactivity.",
-                humantime::format_duration(*duration)
+                humantime::format_duration(remaining)
             ),
             "bluetooth-symbolic",
         )
         .await
-        .inspect_err(|e| error!("Failed to show notification: {e}"))
+        .inspect_err(|error| tracing::error!("Failed to show a notification: {error:#}"))
         .unwrap_or(0);
     }
 
@@ -124,6 +123,6 @@ impl TimeoutTask {
     ///
     /// Returns a `JoinHandle` that can be used to await the task's completion or abort it.
     pub fn spawn(self) -> JoinHandle<()> {
-        tokio::spawn(async move { self.run().await })
+        tokio::spawn(self.run())
     }
 }

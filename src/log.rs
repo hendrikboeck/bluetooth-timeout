@@ -1,151 +1,39 @@
-// -- std imports
-use std::{path::PathBuf, sync::OnceLock};
+//! Logging and error reports, both to standard error.
 
-// -- crate imports (conditional)
-#[cfg(all(debug_assertions, feature = "tokio-console"))]
-use console_subscriber::ConsoleLayer;
+// -- STL IMPORTS
 
-// -- crate imports
-use anyhow::{Context, Result};
-use tracing::warn;
-use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
-use tracing_subscriber::{EnvFilter, fmt, prelude::*, registry::Registry};
+use std::io;
+use std::io::IsTerminal;
 
-/// Global guard that keeps the non-blocking file writer alive.
+// -- CRATE IMPORTS
+
+use color_eyre::config::{HookBuilder, Theme};
+use color_eyre::eyre::Result;
+
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer, fmt};
+
+/// Installs the error reports and the log. Neither has colors if it does not go to a terminal.
 ///
-/// The guard is stored in a [`OnceLock`] so the background worker thread used by the non-blocking
-/// logger is not dropped prematurely, which would otherwise cause log records to be lost.
-static LOG_GUARD: OnceLock<WorkerGuard> = OnceLock::new();
+/// `RUST_LOG` controls the level of the log, which is `info` without it. Debug builds also log
+/// the place in the code.
+pub fn install() -> Result<()> {
+    let is_terminal = io::stderr().is_terminal();
+    let theme = if is_terminal { Theme::dark() } else { Theme::new() };
+    HookBuilder::default().theme(theme).install()?;
 
-/// Name of the log file created by the application.
-const LOG_FILE_NAME: &str = concat!(env!("CARGO_PKG_NAME"), ".log");
-
-/// Returns the path to the log file used by the application.
-///
-/// In debug builds this is `.local/share/bluetooth-timeout.log`. In release builds this uses the
-/// XDG data directory.
-///
-/// # Errors
-/// - [`anyhow::Error`] if the XDG data directory cannot be used or created. (!release builds only)
-#[allow(clippy::unnecessary_wraps)]
-pub fn log_filepath() -> Result<PathBuf> {
-    #[cfg(debug_assertions)]
-    {
-        let dir = PathBuf::from(".local/share");
-        std::fs::create_dir_all(&dir).ok();
-        let path = dir.join(LOG_FILE_NAME);
-        Ok(path)
-    }
-
-    #[cfg(not(debug_assertions))]
-    {
-        const APP_ID: &str = env!("CARGO_PKG_NAME");
-
-        xdg::BaseDirectories::with_prefix(APP_ID)
-            .place_data_file(LOG_FILE_NAME)
-            .with_context(|| "Could not determine log file path")
-    }
-}
-
-/// Builds a non-blocking file writer for tracing logs.
-///
-/// The returned writer is backed by a file appender that writes to the path returned by
-/// [`log_filepath`]. The associated [`WorkerGuard`] is stored in [`LOG_GUARD`] to ensure the
-/// background worker thread lives for the entire lifetime of the process.
-///
-/// # Errors
-/// - [`anyhow::Error`] if the log file path cannot be determined or the file appender cannot be
-///   created.
-fn build_file_writer() -> Result<NonBlocking> {
-    let path = log_filepath()?;
-
-    let dir = path
-        .parent()
-        .context("Could not determine log file directory")?;
-    let file_name = path
-        .file_name()
-        .context("Could not determine log file name")?;
-
-    let file_appender = tracing_appender::rolling::never(dir, file_name);
-    let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
-
-    // Keep guard alive for entire process
-    let _ = LOG_GUARD.set(guard);
-
-    Ok(file_writer)
-}
-
-/// Initializes global tracing with stdout and file logging.
-///
-/// The log level is controlled by the `RUST_LOG` environment variable (e.g.
-/// `RUST_LOG=bluetooth-timeout=trace`), defaulting to `info` when unset.
-///
-/// # Errors
-/// - [`anyhow::Error`] if the global tracing subscriber cannot be installed.
-pub fn init_tracing() -> Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-
-    #[cfg(debug_assertions)]
-    let stdout_layer = fmt::layer()
-        // .pretty()
-        .with_thread_ids(true)
-        // .with_thread_names(true)
-        .with_file(true)
-        .with_line_number(true)
+    let layer = fmt::layer()
+        .with_writer(io::stderr)
+        .with_ansi(is_terminal)
+        .with_file(cfg!(debug_assertions))
+        .with_line_number(cfg!(debug_assertions))
         .with_target(false)
-        .with_filter(filter.clone());
-
-    #[cfg(not(debug_assertions))]
-    let stdout_layer = fmt::layer()
-        .with_thread_ids(true)
-        // .with_thread_names(true)
-        .with_target(false)
-        .with_filter(filter.clone());
-
-    match build_file_writer() {
-        Ok(writer) => {
-            #[cfg(debug_assertions)]
-            let file_layer = fmt::layer()
-                .pretty()
-                .with_thread_ids(true)
-                // .with_thread_names(true)
-                .with_file(true)
-                .with_line_number(true)
-                .with_target(false)
-                .with_ansi(false)
-                .with_writer(writer)
-                .with_filter(filter);
-
-            #[cfg(not(debug_assertions))]
-            let file_layer = fmt::layer()
-                .with_thread_ids(true)
-                // .with_thread_names(true)
-                .with_ansi(false)
-                .with_writer(writer)
-                .with_target(false)
-                .with_filter(filter);
-
-            #[cfg(all(debug_assertions, feature = "tokio-console"))]
-            let subscriber = Registry::default()
-                .with(stdout_layer)
-                .with(file_layer)
-                .with(ConsoleLayer::builder().spawn());
-
-            #[cfg(not(all(debug_assertions, feature = "tokio-console")))]
-            let subscriber = Registry::default().with(stdout_layer).with(file_layer);
-
-            tracing::subscriber::set_global_default(subscriber)?;
-        }
-        Err(e) => {
-            let subscriber = Registry::default().with(stdout_layer);
-            tracing::subscriber::set_global_default(subscriber)?;
-
-            warn!(
-                "File logging could not be initialized. Falling back to stdout only: {}",
-                e
-            );
-        }
-    }
-
+        .with_filter(filter);
+    let registry = tracing_subscriber::registry().with(layer);
+    #[cfg(all(debug_assertions, feature = "tokio-console"))]
+    let registry = registry.with(console_subscriber::spawn());
+    registry.try_init()?;
     Ok(())
 }

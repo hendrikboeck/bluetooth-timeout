@@ -1,11 +1,9 @@
-// -- module definitions
-/// D-Bus constants for `BlueZ` interfaces.
+//! `BlueZ` over D-Bus: what happens to an adapter, and what is done to it.
+
+// -- MODULES
+
 pub mod constants;
-/// Represents a Bluetooth device and its properties.
 pub mod device;
-/// Observes D-Bus signals and broadcasts Bluetooth events.
 pub mod observer;
-/// Manages Bluetooth adapter state and timeout logic.
 pub mod service;
-/// D-Bus proxy for `BlueZ` adapter operations.
 pub mod service_proxy;

@@ -1,152 +1,100 @@
-// -- crate imports
-use anyhow::Result;
-use zbus::{Connection, names::InterfaceName, zvariant::Value};
+//! The calls to one adapter over D-Bus.
 
-// -- module imports
-use crate::bluetooth::{
-    constants::{BLUEZ_ADAPTER_IFACE, BLUEZ_DEVICE_IFACE, BLUEZ_SERVICE},
-    device::BluetoothDevice,
-};
+// -- CRATE IMPORTS
 
-/// A proxy for interacting with the Bluetooth service via D-Bus.
-///
-/// This struct manages the connection to the system D-Bus and provides methods
-/// to query and manipulate the state of a specific Bluetooth adapter interface.
+use color_eyre::eyre::{Result, WrapErr};
+
+use zbus::Connection;
+use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
+use zbus::names::InterfaceName;
+use zbus::zvariant::{OwnedObjectPath, Value};
+
+// -- PACKAGE IMPORTS
+
+use crate::bluetooth::constants::{BLUEZ_ADAPTER_IFACE, BLUEZ_DEVICE_IFACE, BLUEZ_SERVICE};
+use crate::bluetooth::device::BluetoothDevice;
+
+/// One Bluetooth adapter on the system bus.
 #[derive(Debug, Clone)]
 pub struct BluetoothServiceProxy {
-    /// Interface path for the Bluetooth adapter.
-    pub iface: String,
-    /// The current connection to the D-Bus.
-    conn: Connection,
+    /// The object path of the adapter, such as `/org/bluez/hci0`.
+    pub path: OwnedObjectPath,
+    /// The connection to the system bus.
+    connection: Connection,
 }
 
-/// D-Bus operations for a Bluetooth adapter.
 impl BluetoothServiceProxy {
-    /// Creates a new `BluetoothServiceProxy` for the specified interface.
-    ///
-    /// # Arguments
-    ///
-    /// - `iface` - A string slice that holds the D-Bus object path of the Bluetooth adapter (e.g., "/org/bluez/hci0").
-    ///
-    /// # Returns
-    ///
-    /// Returns a `Result` containing the new `BluetoothServiceProxy` instance or an error if the
-    /// D-Bus connection fails.
-    ///
-    /// # Errors
-    ///
-    /// - [`anyhow::Error`] if the connection to the system D-Bus cannot be established.
-    pub async fn new(iface: String) -> Result<Self> {
-        Ok(Self {
-            iface,
-            conn: Connection::system().await?,
-        })
+    /// Connects to the system bus. Does not check that the adapter exists.
+    pub async fn try_new(path: OwnedObjectPath) -> Result<Self> {
+        let connection = Connection::system()
+            .await
+            .wrap_err("Failed to connect to the system bus")?;
+        Ok(Self { path, connection })
     }
 
-    /// Checks if the Bluetooth adapter is currently powered on.
-    ///
-    /// This method queries the "Powered" property of the adapter interface via D-Bus.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(true)` if the adapter is powered on, `Ok(false)` otherwise.
-    ///
-    /// # Errors
-    ///
-    /// - [`anyhow::Error`] if the D-Bus call fails or the property cannot be retrieved.
+    /// Whether the adapter is powered on.
     pub async fn is_powered(&self) -> Result<bool> {
-        let proxy = zbus::fdo::PropertiesProxy::builder(&self.conn)
-            .destination(BLUEZ_SERVICE)?
-            .path(self.iface.as_str())?
-            .build()
-            .await?;
-
-        let powered = proxy
-            .get(
-                InterfaceName::from_static_str(BLUEZ_ADAPTER_IFACE)?,
-                "Powered",
-            )
+        self.properties()
             .await?
-            .downcast_ref::<bool>()?;
-
-        Ok(powered)
+            .get(InterfaceName::from_static_str(BLUEZ_ADAPTER_IFACE)?, "Powered")
+            .await
+            .wrap_err("Failed to read Powered")?
+            .downcast_ref::<bool>()
+            .wrap_err("Powered is not a boolean")
     }
 
-    /// Retrieves a list of Bluetooth devices associated with this adapter.
-    ///
-    /// This method queries the `ObjectManager` for all managed objects and filters them
-    /// to find devices that belong to the current adapter interface.
-    ///
-    /// # Returns
-    ///
-    /// Returns a `Result` containing a vector of `BluetoothDevice` structs representing the found
-    /// devices.
-    ///
-    /// # Errors
-    ///
-    /// - [`anyhow::Error`] if the D-Bus call fails or the objects cannot be retrieved.
-    pub async fn get_devices(&self) -> Result<Vec<BluetoothDevice>> {
-        let proxy = zbus::fdo::ObjectManagerProxy::builder(&self.conn)
+    /// The devices the adapter knows, connected or not.
+    pub async fn devices(&self) -> Result<Vec<BluetoothDevice>> {
+        let objects = ObjectManagerProxy::builder(&self.connection)
             .destination(BLUEZ_SERVICE)?
             .path("/")?
             .build()
-            .await?;
+            .await?
+            .get_managed_objects()
+            .await
+            .wrap_err("Failed to list the devices")?;
 
-        let objects = proxy.get_managed_objects().await?;
+        let prefix = format!("{}/dev_", self.path);
         let mut devices = vec![];
-
-        for (path, ifaces) in objects {
-            let Some(props) = ifaces.get(BLUEZ_DEVICE_IFACE) else {
+        for (path, interfaces) in objects {
+            let Some(properties) = interfaces.get(BLUEZ_DEVICE_IFACE) else {
                 continue;
             };
-
-            let path_str = path.to_string();
-            if !path_str.starts_with(&format!("{}/dev_", self.iface)) {
+            if !path.as_str().starts_with(&prefix) {
                 continue;
             }
-
-            let name = props.get("Name").map(|v| v.to_string());
-            let connected = props
-                .get("Connected")
-                .and_then(|v| v.downcast_ref::<bool>().ok())
-                .unwrap_or(false);
-
             devices.push(BluetoothDevice {
-                object_path: path_str,
-                common_name: name,
-                connected,
+                object_path: path.to_string(),
+                common_name: properties.get("Name").map(|name| name.to_string()),
+                connected: properties
+                    .get("Connected")
+                    .and_then(|value| value.downcast_ref::<bool>().ok())
+                    .unwrap_or(false),
             });
         }
-
         Ok(devices)
     }
 
-    /// Turns off the Bluetooth adapter.
-    ///
-    /// This method sets the "Powered" property of the adapter interface to `false` via D-Bus.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if the operation was successful, or an error otherwise.
-    ///
-    /// # Errors
-    ///
-    /// - [`anyhow::Error`] if the D-Bus call fails or the property cannot be set.
-    pub async fn turn_off_adapter(&self) -> Result<()> {
-        let proxy = zbus::fdo::PropertiesProxy::builder(&self.conn)
-            .destination(BLUEZ_SERVICE)?
-            .path(self.iface.as_str())?
-            .build()
-            .await?;
-
-        proxy
+    /// Powers the adapter off.
+    pub async fn turn_off(&self) -> Result<()> {
+        self.properties()
+            .await?
             .set(
                 InterfaceName::from_static_str(BLUEZ_ADAPTER_IFACE)?,
                 "Powered",
                 Value::Bool(false),
             )
-            .await?;
+            .await
+            .wrap_err("Failed to set Powered")
+    }
 
-        Ok(())
+    /// The properties of the adapter.
+    async fn properties(&self) -> Result<PropertiesProxy<'_>> {
+        PropertiesProxy::builder(&self.connection)
+            .destination(BLUEZ_SERVICE)?
+            .path(self.path.as_str())?
+            .build()
+            .await
+            .wrap_err("Failed to reach the adapter")
     }
 }

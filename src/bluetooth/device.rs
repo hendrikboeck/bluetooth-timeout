@@ -1,4 +1,6 @@
-/// Represents a Bluetooth device with its relevant properties.
+//! Bluetooth devices as `BlueZ` describes them.
+
+/// A Bluetooth device that an adapter knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BluetoothDevice {
     /// The D-Bus object path of the Bluetooth device.
