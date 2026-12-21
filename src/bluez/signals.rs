@@ -12,7 +12,10 @@ use futures_util::StreamExt;
 
 use tokio::sync::watch;
 
-use zbus::fdo::{InterfacesAddedStream, ObjectManagerProxy, PropertiesChanged};
+use zbus::fdo::{
+    InterfacesAdded, InterfacesAddedStream, InterfacesRemoved, InterfacesRemovedStream, ObjectManagerProxy,
+    PropertiesChanged,
+};
 use zbus::message::Type;
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
@@ -23,8 +26,10 @@ use crate::bluez::proxies::{ADAPTER, DEVICE, SERVICE};
 /// The signals of `BlueZ`, from the moment of the subscription.
 #[derive(Debug)]
 pub struct Signals {
-    /// Announces new objects: adapters and devices.
-    interfaces: InterfacesAddedStream,
+    /// Announces new objects, such as adapters and devices.
+    added: InterfacesAddedStream,
+    /// Announces objects that are gone.
+    removed: InterfacesRemovedStream,
     /// Announces changes of properties, such as `Powered` and `Connected`.
     properties: MessageStream,
 }
@@ -32,13 +37,13 @@ pub struct Signals {
 impl Signals {
     /// Subscribes to the signals.
     pub async fn subscribe(connection: &Connection) -> Result<Self> {
-        let interfaces = ObjectManagerProxy::builder(connection)
+        let objects = ObjectManagerProxy::builder(connection)
             .destination(SERVICE)
             .path("/")
             .build()
-            .await?
-            .receive_interfaces_added()
             .await?;
+        let added = objects.receive_interfaces_added().await?;
+        let removed = objects.receive_interfaces_removed().await?;
         // One rule for all adapters and devices, those that come later included.
         let rule = MatchRule::builder()
             .msg_type(Type::Signal)
@@ -47,7 +52,11 @@ impl Signals {
             .member("PropertiesChanged")
             .build()?;
         let properties = MessageStream::for_match_rule(rule, connection, None).await?;
-        Ok(Self { interfaces, properties })
+        Ok(Self {
+            added,
+            removed,
+            properties,
+        })
     }
 
     /// Marks `changed` after each signal that may change what an adapter does. Several at once
@@ -56,9 +65,11 @@ impl Signals {
         tracing::info!("Listening for changes of Bluetooth.");
         loop {
             let is_relevant = tokio::select! {
-                signal = self.interfaces.next() => {
-                    signal.ok_or_eyre("Lost the connection to D-Bus")?;
-                    true
+                signal = self.added.next() => {
+                    adds_activity(&signal.ok_or_eyre("Lost the connection to D-Bus")?)
+                }
+                signal = self.removed.next() => {
+                    removes_activity(&signal.ok_or_eyre("Lost the connection to D-Bus")?)
                 }
                 message = self.properties.next() => {
                     let message = message
@@ -74,6 +85,39 @@ impl Signals {
     }
 }
 
+/// Whether a new object is an adapter or a device. One that cannot be read may be.
+fn adds_activity(signal: &InterfacesAdded) -> bool {
+    signal.args().map_or_else(
+        |error| may_matter(&error),
+        |arguments| {
+            arguments
+                .interfaces_and_properties
+                .keys()
+                .any(|name| has_activity(name.as_str()))
+        },
+    )
+}
+
+/// Whether an object that is gone was an adapter or a device. One that cannot be read may be.
+fn removes_activity(signal: &InterfacesRemoved) -> bool {
+    signal.args().map_or_else(
+        |error| may_matter(&error),
+        |arguments| arguments.interfaces.iter().any(|name| has_activity(name.as_str())),
+    )
+}
+
+/// Whether objects with this interface decide what an adapter does. Others come in dozens, such
+/// as the services of a device.
+fn has_activity(interface: &str) -> bool {
+    matches!(interface, ADAPTER | DEVICE)
+}
+
+/// Reports a signal that cannot be read, which counts as a change.
+fn may_matter(error: &zbus::Error) -> bool {
+    tracing::warn!("Failed to read a signal of BlueZ: {error}");
+    true
+}
+
 /// Whether a `PropertiesChanged` signal is about `Powered` of an adapter or `Connected` of a
 /// device. One that cannot be read may be.
 fn changes_activity(message: Message) -> bool {
@@ -82,10 +126,7 @@ fn changes_activity(message: Message) -> bool {
     };
     let arguments = match signal.args() {
         Ok(arguments) => arguments,
-        Err(error) => {
-            tracing::warn!("Failed to read a signal of BlueZ: {error}");
-            return true;
-        }
+        Err(error) => return may_matter(&error),
     };
     let property = match arguments.interface_name.as_str() {
         ADAPTER => "Powered",

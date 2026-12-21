@@ -7,7 +7,7 @@ use tokio::time;
 
 // -- PACKAGE IMPORTS
 
-use crate::bluez::adapter::Adapter;
+use crate::bluez::adapter::{Activity, Adapter};
 use crate::config::{Notifications, Policy};
 use crate::notification::{Notification, Notifier};
 
@@ -56,8 +56,20 @@ async fn wait(adapter: &Adapter, policy: &Policy) {
     time::sleep(remaining).await;
 }
 
-/// Switches the adapter off, and tells the user if that worked.
+/// Switches the adapter off if it is still idle, and tells the user if that worked.
 async fn finish(adapter: Adapter, policy: Policy) {
+    // The signal of a device that connected just now may still be on its way.
+    match adapter.activity().await {
+        Ok(Activity::Idle) => {}
+        Ok(activity @ (Activity::InUse | Activity::Off)) => {
+            tracing::info!("{adapter}: not switched off, as it is not idle any more but {activity:?}.");
+            return;
+        }
+        Err(error) => {
+            tracing::warn!("{adapter}: not switched off, as its state is not known: {error:#}");
+            return;
+        }
+    }
     if let Err(error) = adapter.switch_off().await {
         tracing::error!("{adapter}: failed to switch it off: {error:#}");
         return;
